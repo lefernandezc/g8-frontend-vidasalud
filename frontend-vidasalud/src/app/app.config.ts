@@ -12,11 +12,12 @@ import {
 } from '@azure/msal-angular';
 
 export function MSALInstanceFactory(): IPublicClientApplication {
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4200';
   return new PublicClientApplication({
     auth: {
       clientId: 'e779fdc9-0f87-4ee3-b73b-6ab6ed88e58c',
       authority: 'https://login.microsoftonline.com/common',
-      redirectUri: 'https://54.175.130.137.nip.io/dashboard'
+      redirectUri: `${origin}/dashboard`
     },
     cache: { cacheLocation: 'localStorage' }
   });
@@ -34,7 +35,6 @@ export function MSALInterceptorConfigFactory(): MsalInterceptorConfiguration {
     interactionType: InteractionType.Redirect,
     protectedResourceMap: new Map([
       ['https://graph.microsoft.com/v1.0/me', ['user.read']],
-      ['https://54.175.130.137.nip.io/api/*', ['user.read']]
     ])
   };
 }
