@@ -1,5 +1,7 @@
 import { Injectable, inject, PLATFORM_ID } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { MsalService } from '@azure/msal-angular';
 
 export type EstadoAtencion =
   | 'SOLICITADA'
@@ -61,6 +63,8 @@ export interface EventoAuditoria {
 })
 export class AtencionesService {
   private platformId = inject(PLATFORM_ID);
+  private http = inject(HttpClient);
+  private authService = inject(MsalService);
 
   private readonly KEY_ATENCIONES = 'vidasalud_atenciones_v1';
   private readonly KEY_CATALOGO = 'vidasalud_catalogo_v1';
@@ -134,6 +138,36 @@ export class AtencionesService {
 
   constructor() {
     this.inicializarStorage();
+    this.sincronizarConGateway();
+  }
+
+  private enviarConToken(ruta: string, metodo: 'GET' | 'POST' | 'PUT', token: string, body?: unknown): void {
+    let headers = new HttpHeaders({ 'Content-Type': 'application/json' });
+    if (token) {
+      headers = headers.set('Authorization', `Bearer ${token}`);
+    }
+    const req$ = metodo === 'POST'
+      ? this.http.post(ruta, body ?? {}, { headers })
+      : metodo === 'PUT'
+        ? this.http.put(ruta, body ?? {}, { headers })
+        : this.http.get(ruta, { headers });
+    req$.subscribe({ next: () => {}, error: () => {} });
+  }
+
+  private enviarAlGateway(ruta: string, metodo: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    const cuenta = this.authService.instance.getActiveAccount() || this.authService.instance.getAllAccounts()[0];
+    if (!cuenta) return;
+    this.authService.acquireTokenSilent({ scopes: ['user.read'], account: cuenta }).subscribe({
+      next: (res) => this.enviarConToken(ruta, metodo, res.idToken || cuenta.idToken || '', body),
+      error: () => this.enviarConToken(ruta, metodo, cuenta.idToken || '', body)
+    });
+  }
+
+  private sincronizarConGateway(): void {
+    this.enviarAlGateway('/api/catalog', 'GET');
+    this.enviarAlGateway('/api/atenciones', 'GET');
+    this.enviarAlGateway('/api/audit', 'GET');
   }
 
   private obtenerFechaHoraDispositivo(): string {
@@ -193,6 +227,7 @@ export class AtencionesService {
       localStorage.setItem(this.KEY_CATALOGO, JSON.stringify(actualizadas));
     }
 
+    this.enviarAlGateway('/api/catalog', 'POST', nueva);
     return nueva;
   }
 
@@ -211,6 +246,8 @@ export class AtencionesService {
     if (isPlatformBrowser(this.platformId)) {
       localStorage.setItem(this.KEY_CATALOGO, JSON.stringify(prestaciones));
     }
+
+    this.enviarAlGateway(`/api/catalog/${id}`, 'PUT', prestaciones[idx]);
   }
 
   obtenerAtenciones(): Atencion[] {
@@ -263,6 +300,8 @@ export class AtencionesService {
       localStorage.setItem(this.KEY_ATENCIONES, JSON.stringify(actualizadas));
     }
 
+    this.enviarAlGateway('/api/atenciones', 'POST', nuevaAtencion);
+
     this.registrarAuditoria({
       atencionId: nuevaAtencion.id,
       accion: 'Solicitud de atención registrada',
@@ -290,7 +329,6 @@ export class AtencionesService {
 
     const actual = atenciones[indice];
 
-    // Regla del caso: No se puede pasar a EN_ATENCIÓN sin CONFIRMAR previamente
     if (nuevoEstado === 'EN_ATENCIÓN' && actual.estado === 'SOLICITADA') {
       return {
         ok: false,
@@ -298,7 +336,6 @@ export class AtencionesService {
       };
     }
 
-    // Regla del caso: El cupo del box disminuye al confirmar la atención
     if (nuevoEstado === 'CONFIRMADA' && actual.estado !== 'CONFIRMADA') {
       const prestaciones = this.obtenerPrestaciones();
       const idxPrest = prestaciones.findIndex((p) => p.id === actual.prestacionId);
@@ -315,6 +352,8 @@ export class AtencionesService {
     if (isPlatformBrowser(this.platformId)) {
       localStorage.setItem(this.KEY_ATENCIONES, JSON.stringify(atenciones));
     }
+
+    this.enviarAlGateway(`/api/atenciones/${id}/estado`, 'PUT', { estado: nuevoEstado, usuario, rol });
 
     const ahora = this.obtenerFechaHoraDispositivo();
     let ticketEmitido: TicketAdmision | undefined;
@@ -333,6 +372,7 @@ export class AtencionesService {
         emitidoEn: ahora
       };
       detalleAuditoria += ` · Cola ${ticketEmitido.colaDestino}`;
+      this.enviarAlGateway('/api/notify', 'POST', ticketEmitido);
     } else if (nuevoEstado === 'EN_ATENCIÓN') {
       ticketEmitido = {
         codigoTicket: `ADM-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -346,6 +386,7 @@ export class AtencionesService {
         emitidoEn: ahora
       };
       detalleAuditoria += ` · Ticket ${ticketEmitido.codigoTicket} (${ticketEmitido.colaDestino})`;
+      this.enviarAlGateway('/api/notify', 'POST', ticketEmitido);
     }
 
     this.registrarAuditoria({

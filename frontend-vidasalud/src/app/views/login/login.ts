@@ -13,7 +13,7 @@ export class Login {
   login(): void {
     this.authService.loginRedirect({
       scopes: ['user.read'],
-      redirectStartPage: 'http://localhost:4200/dashboard'
+      redirectStartPage: 'https://54.175.130.137.nip.io/dashboard'
     });
   }
 }

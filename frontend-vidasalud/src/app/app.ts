@@ -117,7 +117,7 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  // Permisos de navegación por rol
+  // Permisos de navegaciÃ³n por rol
   get puedeVerAtenciones(): boolean {
     return ['Paciente', 'Recepcionista', 'Admin'].includes(this.rolUsuario);
   }
@@ -206,7 +206,7 @@ export class App implements OnInit, OnDestroy {
     if (isPlatformBrowser(this.platformId)) {
       localStorage.removeItem('vidasalud_rol_simulado');
       this.authService.logoutRedirect({
-        postLogoutRedirectUri: 'http://localhost:4200/'
+        postLogoutRedirectUri: 'https://54.175.130.137.nip.io/'
       });
     }
   }

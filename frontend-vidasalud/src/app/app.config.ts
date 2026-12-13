@@ -14,9 +14,9 @@ import {
 export function MSALInstanceFactory(): IPublicClientApplication {
   return new PublicClientApplication({
     auth: {
-      clientId: '80f572d7-3e08-42e5-ae26-4351cb3f0700',
+      clientId: 'e779fdc9-0f87-4ee3-b73b-6ab6ed88e58c',
       authority: 'https://login.microsoftonline.com/common',
-      redirectUri: 'http://localhost:4200/dashboard'
+      redirectUri: 'https://54.175.130.137.nip.io/dashboard'
     },
     cache: { cacheLocation: 'localStorage' }
   });
@@ -34,7 +34,7 @@ export function MSALInterceptorConfigFactory(): MsalInterceptorConfiguration {
     interactionType: InteractionType.Redirect,
     protectedResourceMap: new Map([
       ['https://graph.microsoft.com/v1.0/me', ['user.read']],
-      ['http://localhost:8080/*', ['user.read']]
+      ['https://54.175.130.137.nip.io/api/*', ['user.read']]
     ])
   };
 }
