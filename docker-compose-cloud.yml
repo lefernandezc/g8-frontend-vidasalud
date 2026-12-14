@@ -1,0 +1,332 @@
+services:
+  oracle-db:
+    image: gvenzl/oracle-xe:21-slim-faststart
+    container_name: oracle-vidasalud
+    shm_size: 1gb
+    ports:
+      - "1521:1521"
+    environment:
+      ORACLE_PASSWORD: oracle
+    volumes:
+      - oracle_data:/opt/oracle/oradata
+    healthcheck:
+      test: ["CMD-SHELL", "lsnrctl status | grep -qE 'XE|XEPDB1'"]
+      interval: 15s
+      timeout: 10s
+      retries: 30
+      start_period: 120s
+    networks:
+      - vidasalud-net
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq-vidasalud
+    hostname: rabbit1
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_ERLANG_COOKIE: vidasalud_cluster_cookie_2026
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  rabbitmq-2:
+    image: rabbitmq:3-management
+    container_name: rabbitmq-vidasalud-2
+    hostname: rabbit2
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "15673:15672"
+    environment:
+      RABBITMQ_ERLANG_COOKIE: vidasalud_cluster_cookie_2026
+    entrypoint: >
+      sh -c "
+        rabbitmq-server -detached &&
+        sleep 15 && rabbitmqctl stop_app && rabbitmqctl reset && (rabbitmqctl join_cluster rabbit@rabbit1 || true) && rabbitmqctl start_app &&
+        tail -f /dev/null
+      "
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    container_name: zookeeper-vidasalud
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      KAFKA_HEAP_OPTS: "-Xmx256m -Xms128m"
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: kafka-vidasalud
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://54.175.130.137:29092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms256m"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui-vidasalud
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8090:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: vidasalud-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  ms_appointments:
+    build:
+      context: ./g8-ms-vidasalud-appointments/appointments
+      dockerfile: Dockerfile
+    container_name: ms_appointments
+    ports:
+      - "8080:8080"
+    environment:
+      DB_HOST: oracle-db
+      DB_USER: system
+      DB_PASS: oracle
+      RABBIT_HOST: rabbitmq
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  ms_audit:
+    build:
+      context: ./g8-ms-vidasalud-audit/ms-vidasalud-audit
+      dockerfile: Dockerfile
+    container_name: ms_audit
+    ports:
+      - "8081:8081"
+    environment:
+      DB_HOST: oracle-db
+      DB_USER: system
+      DB_PASS: oracle
+      RABBIT_HOST: rabbitmq
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  ms_catalog:
+    build:
+      context: ./g8-ms-vidasalud-catalog/catalogo
+      dockerfile: Dockerfile
+    container_name: ms_catalog
+    ports:
+      - "8082:8082"
+    environment:
+      DB_HOST: oracle-db
+      DB_USER: system
+      DB_PASS: oracle
+      RABBIT_HOST: rabbitmq
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  ms_notify:
+    build:
+      context: ./g8-ms-vidasalud-notify
+      dockerfile: Dockerfile
+    container_name: ms_notify
+    ports:
+      - "8083:8083"
+    environment:
+      RABBIT_HOST: rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  ms_report:
+    build:
+      context: ./g8-ms-VidaSalud-Report
+      dockerfile: Dockerfile
+    container_name: ms_report
+    ports:
+      - "8084:8084"
+    environment:
+      DB_HOST: oracle-db
+      DB_USER: system
+      DB_PASS: oracle
+      RABBIT_HOST: rabbitmq
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  ms_rabbitmq_admin:
+    build:
+      context: ./g8-ms-vidasalud-rabbitmq-admin
+      dockerfile: Dockerfile
+    container_name: ms_rabbitmq_admin
+    ports:
+      - "8085:8085"
+    environment:
+      RABBIT_HOST: rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  ms_kafka_admin:
+    build:
+      context: ./g8-ms-vidasalud-kafka-admin
+      dockerfile: Dockerfile
+    container_name: ms_kafka_admin
+    ports:
+      - "8086:8086"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  kong-gateway:
+    image: kong:3.6
+    container_name: kong-gateway
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_ADMIN_GUI_LISTEN: 0.0.0.0:8002
+      KONG_ADMIN_GUI_URL: http://54.175.130.137:8002
+    volumes:
+      - ./kong/kong.yml:/kong/declarative/kong.yml:ro
+    ports:
+      - "8000:8000"
+      - "8001:8001"
+      - "8002:8002"
+      - "8443:8443"
+      - "8444:8444"
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./g8-frontend-vidasalud/frontend-vidasalud
+      dockerfile: Dockerfile
+    container_name: g8_frontend_vidasalud
+    ports:
+      - "4200:80"
+      - "8088:80"
+    depends_on:
+      - kong-gateway
+      - ms_appointments
+      - ms_audit
+      - ms_catalog
+      - ms_notify
+      - ms_report
+      - ms_rabbitmq_admin
+      - ms_kafka_admin
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: caddy-https
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+    networks:
+      - vidasalud-net
+    restart: unless-stopped
+
+volumes:
+  oracle_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  vidasalud-net:
+    driver: bridge
